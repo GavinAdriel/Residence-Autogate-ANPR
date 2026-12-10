@@ -9,6 +9,14 @@ session still collects before dependencies are installed.
 
 from __future__ import annotations
 
+# Windows DLL load order (mirrors anpr.main.main): onnxruntime must initialise
+# its native DLLs before Qt (loaded by pytest-qt) or it fails with "DLL
+# initialization routine failed". Guarded so collection works pre-install.
+try:
+    import onnxruntime  # noqa: F401
+except ImportError:  # pragma: no cover - before deps are installed
+    pass
+
 try:
     from hypothesis import HealthCheck, settings
 

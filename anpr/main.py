@@ -72,7 +72,7 @@ from anpr.gate.controller import (
     SimulatedGate,
 )
 from anpr.imaging.store import DiskImageStore, create_image_store
-from anpr.ocr.engine import PaddleOcrEngine
+from anpr.ocr.engine import FastPlateOcrEngine
 from anpr.persistence.db import Database, MissingTableError
 from anpr.persistence.event_log_repo import MySqlEventLogRepository
 from anpr.persistence.resident_repo import MySqlResidentRepository
@@ -343,8 +343,22 @@ def build_detector(config: ConfigProvider) -> YoloVehicleDetector:
 
 
 def build_ocr_engine(config: ConfigProvider) -> OcrEngine:
-    """Build the OCR engine (PaddleOCR wrapper; lazily loaded on first use)."""
-    return PaddleOcrEngine()
+    """Build and load the fast-plate-ocr engine from ``ocr.*`` (Req 3, 14.4).
+
+    The model is loaded here from the local ``ocr.model_path`` /
+    ``ocr.plate_config_path`` files so a missing or broken model halts startup
+    instead of failing on the first vehicle (fail safe at startup).
+    """
+    model_path = str(_cfg(config, "ocr.model_path", ""))
+    plate_config_path = str(_cfg(config, "ocr.plate_config_path", ""))
+    logger.info("Building FastPlateOcrEngine (model=%r).", model_path)
+    engine = FastPlateOcrEngine(model_path, plate_config_path)
+    try:
+        engine.load()
+    except Exception as exc:  # noqa: BLE001 - any load failure halts startup
+        logger.error("Failed to load fast-plate-ocr model: %s", exc)
+        raise StartupError(f"Failed to load fast-plate-ocr model: {exc}") from exc
+    return engine
 
 
 def _build_loaded_detector(config: ConfigProvider) -> YoloVehicleDetector:
@@ -681,6 +695,12 @@ def main(
     # anyway. Guarded so the entrypoint still runs if torch is absent.
     try:
         import torch  # noqa: F401  (pre-imported for Windows DLL load ordering)
+    except ImportError:
+        pass
+    # onnxruntime (fast-plate-ocr) has the same Windows DLL clash with Qt
+    # ("DLL initialization routine failed"), so it is pre-imported too.
+    try:
+        import onnxruntime  # noqa: F401  (pre-imported for Windows DLL load ordering)
     except ImportError:
         pass
 

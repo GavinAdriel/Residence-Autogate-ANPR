@@ -1,6 +1,6 @@
 # ANPR Autogate System
 
-An Automatic Number Plate Recognition (ANPR) autogate system built for a single-gate Indonesian residential complex. It uses **YOLOv8** for vehicle detection and **PaddleOCR** for license plate reading, with a **PyQt5** desktop GUI for security guard operations and administration.
+An Automatic Number Plate Recognition (ANPR) autogate system built for a single-gate Indonesian residential complex. It uses **YOLOv8** for vehicle detection and **fast-plate-ocr** for license plate reading, with a **PyQt5** desktop GUI for security guard operations and administration.
 
 ## What It Does
 
@@ -14,7 +14,7 @@ An Automatic Number Plate Recognition (ANPR) autogate system built for a single-
 ## Architecture Overview
 
 ```
-Camera ─► Detection (YOLO) ─► OCR (PaddleOCR) ─► Normalizer ─► Direction (from camera)
+Camera ─► Detection (YOLO) ─► OCR (fast-plate-ocr) ─► Normalizer ─► Direction (from camera)
                                                                         │
                                                           Access Controller
                                                                         │
@@ -59,8 +59,8 @@ All concrete implementations are selected via configuration (no code changes nee
    |---------|---------|---------|
    | ultralytics | 8.3.0 | YOLOv8 vehicle detection |
    | lapx | 0.9.4 | Object tracking (required by ultralytics) |
-   | paddleocr | 2.9.1 | License plate OCR |
-   | paddlepaddle | 2.6.2 | PaddlePaddle inference engine |
+   | fast-plate-ocr | 1.1.0 | License plate OCR |
+   | onnxruntime | 1.26.0 | ONNX inference engine for fast-plate-ocr |
    | opencv-python | 4.10.0.84 | Image/video processing |
    | PyQt5 | 5.15.11 | Desktop GUI |
    | PyYAML | 6.0.2 | Configuration loading |
@@ -205,7 +205,7 @@ anpr/
 ├── direction/       # Camera-id -> inbound/outbound direction resolver
 ├── gate/            # Gate controller (simulation + hardware)
 ├── imaging/         # Image capture and storage
-├── ocr/             # PaddleOCR engine wrapper
+├── ocr/             # fast-plate-ocr engine wrapper
 ├── persistence/     # SQLite database, resident and event log repositories
 ├── pipeline/        # Video source + detection pipeline orchestration
 ├── ui/              # PyQt5 Guard and Admin dashboards

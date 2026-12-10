@@ -94,7 +94,7 @@ class VehicleDetector(Protocol):
 
 @runtime_checkable
 class OcrEngine(Protocol):
-    """OCR engine wrapping PaddleOCR."""
+    """OCR engine wrapping the fast-plate-ocr plate recognizer."""
 
     def read_plate(self, crop: Frame) -> OcrResult:
         """Read candidate plate text from a cropped region."""

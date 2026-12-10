@@ -26,18 +26,24 @@ cameras:
     id: 1
     type: ip
     device_index: 0
-    stream_url: "rtsp://bot_pos3:tes_12345@169.254.50.157:554/cam/realmonitor?channel=3&subtype=1"             # set via ANPR_CAMERAS__INBOUND__STREAM_URL (holds credentials)
+    stream_url: "http://192.168.68.52:4747/video"
+    # stream_url: "rtsp://bot_pos3:tes_12345@169.254.50.157:554/cam/realmonitor?channel=3&subtype=1"             # set via ANPR_CAMERAS__INBOUND__STREAM_URL (holds credentials)
   outbound:
     id: 2
-    type: ip
-    device_index: 1
-    stream_url: "rtsp://bot_pos3:tes_12345@169.254.50.157:554/cam/realmonitor?channel=2&subtype=1"             # set via ANPR_CAMERAS__OUTBOUND__STREAM_URL (holds credentials)
+    type: webcam
+    device_index: 0
+    # stream_url: "rtsp://bot_pos3:tes_12345@169.254.50.157:554/cam/realmonitor?channel=2&subtype=1"             # set via ANPR_CAMERAS__OUTBOUND__STREAM_URL (holds credentials)
 
 model:
-  weights_path: best_new.pt
-  detection_threshold: 0.5    # 0..1
+  weights_path: best.pt
+  detection_threshold: 0.7    # 0..1
 
 ocr:
+  # fast-plate-ocr plate-specific ONNX model, loaded from local files (offline).
+  # Both files must exist or startup is refused.
+  model_path: models/fast_plate/cct_s_v2_global.onnx
+  plate_config_path: models/fast_plate/cct_s_v2_global_plate_config.yaml
+  # Compared against the LOWEST per-character probability of the read.
   confidence_threshold: 0.70  # 0..1
   timeout_ms: 2000
 
@@ -71,7 +77,7 @@ gate:
 
 storage:
   image_dir: ./images
-  capture_enabled: true
+  capture_enabled: false       # performance: skip snapshot/thumbnail capture (set true to re-enable)
   thumbnail_max_px: 320
   retention_days: 30           # 1..365
   retention_interval_h: 24     # 1..24

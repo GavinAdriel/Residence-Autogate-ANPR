@@ -218,6 +218,14 @@ class ConfigProvider:
             "must be between 0 and 1",
         )
         check("ocr.timeout_ms", lambda v: _is_num(v) and v > 0, "must be greater than 0")
+        # fast-plate-ocr model files; their existence is checked when the model
+        # is loaded at startup.
+        for key in ("ocr.model_path", "ocr.plate_config_path"):
+            check(
+                key,
+                lambda v: isinstance(v, str) and v.strip() != "",
+                "must be a non-empty path",
+            )
         # pipeline (per-track deduplication). An integer grace window in frames;
         # 0 evicts a track as soon as it is absent from a frame.
         check(
