@@ -26,6 +26,8 @@ anpr/images/
 *.db
 best.pt
 best_new.pt
+# fast-plate-ocr model weights (copied to each machine like best.pt)
+models/fast_plate/*.onnx
 
 # AWS RDS CA bundle (public cert, downloaded per-machine; no need to commit)
 global-bundle.pem

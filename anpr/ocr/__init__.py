@@ -1,1 +1,1 @@
-"""OCR engine (PaddleOCR) sub-package."""
+"""OCR engine (fast-plate-ocr) sub-package."""

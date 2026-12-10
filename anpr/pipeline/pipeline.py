@@ -236,7 +236,7 @@ class DetectionPipeline:
     detector:
         The vehicle detector wrapping the YOLO26 weights.
     ocr_engine:
-        The OCR engine wrapping PaddleOCR.
+        The OCR engine wrapping the fast-plate-ocr plate recognizer.
     normalizer:
         The pure plate normalizer.
     access_controller:
