@@ -140,14 +140,71 @@ def test_plain_manual_grant_stays_manual_event_kind() -> None:
 def test_review_label_tags_exit_anomaly_distinctly() -> None:
     """The review-queue label prefixes an Exit_Anomaly distinctly (Req 5.3)."""
     from anpr.core.models import DetectionEvent
-    from anpr.ui.guard_dashboard import _review_label
+    from anpr.ui.guard_dashboard import EXIT_ANOMALY_TAG, _review_label
 
     normal = DetectionEvent(normalized_plate="B1CD", manual_review_reason="low conf")
     anomaly = DetectionEvent(
         normalized_plate="B1CD",
-        manual_review_reason="Exit with no matching entry ticket (Exit_Anomaly).",
+        manual_review_reason="Keluar tanpa tiket masuk yang cocok.",
         is_exit_anomaly=True,
     )
 
-    assert not _review_label(normal, None).startswith("[EXIT - NO TICKET]")
-    assert _review_label(anomaly, None).startswith("[EXIT - NO TICKET]")
+    assert not _review_label(normal, None).startswith(EXIT_ANOMALY_TAG)
+    assert _review_label(anomaly, None).startswith(EXIT_ANOMALY_TAG)
+
+
+# ---------------------------------------------------------------------------
+# A guard-permitted exit closes the plate's open entry (best effort)
+# ---------------------------------------------------------------------------
+class _ClosingLog(CountingEventLogRepository):
+    def __init__(self, open_entry=None, fail_close: bool = False) -> None:
+        super().__init__()
+        self._open_entry = open_entry
+        self._fail_close = fail_close
+        self.close_calls: list[tuple[int, int]] = []
+
+    def append(self, record):  # type: ignore[override]
+        super().append(record)
+        record.log_id = 99
+        return 99
+
+    def find_open_entry(self, normalized_plate: str):
+        return self._open_entry
+
+    def close_entry(self, entry_log_id: int, closed_by_log_id: int) -> int:
+        if self._fail_close:
+            raise RuntimeError("db hiccup")
+        self.close_calls.append((entry_log_id, closed_by_log_id))
+        return 1
+
+
+def _open_entry_stub():
+    from types import SimpleNamespace
+
+    return SimpleNamespace(log_id=10)
+
+
+@pytest.mark.unit
+def test_permitted_exit_closes_open_entry() -> None:
+    log = _ClosingLog(open_entry=_open_entry_stub())
+    service, _gate, _ = _service(log=log)
+
+    result = service.record_manual_grant(
+        "B1234XYZ", classification=Classification.GUEST, is_exit=True
+    )
+
+    assert result.recorded is True
+    assert log.close_calls == [(10, 99)]
+
+
+@pytest.mark.unit
+def test_permitted_exit_close_failure_does_not_fail_grant() -> None:
+    log = _ClosingLog(open_entry=_open_entry_stub(), fail_close=True)
+    service, _gate, _ = _service(log=log)
+
+    result = service.record_manual_grant(
+        "B1234XYZ", classification=Classification.GUEST, is_exit=True
+    )
+
+    assert result.gate_success is True
+    assert result.recorded is True

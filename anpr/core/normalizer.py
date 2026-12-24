@@ -68,7 +68,7 @@ class PlateNormalizer:
                 normalized=normalized,
                 is_valid=False,
                 raw=raw_text,
-                reason="No alphanumeric characters found in OCR text.",
+                reason="Tidak ada huruf atau angka pada hasil OCR.",
             )
 
         # Req 4.2: more than 12 alphanumeric characters is too long to be a
@@ -79,8 +79,8 @@ class PlateNormalizer:
                 is_valid=False,
                 raw=raw_text,
                 reason=(
-                    f"Too many alphanumeric characters: {len(normalized)} "
-                    f"exceeds the maximum of {_MAX_ALNUM_CHARS}."
+                    f"Terlalu banyak karakter: {len(normalized)} "
+                    f"melebihi batas maksimum {_MAX_ALNUM_CHARS}."
                 ),
             )
 
@@ -100,8 +100,7 @@ class PlateNormalizer:
             is_valid=False,
             raw=raw_text,
             reason=(
-                f"Normalized text '{normalized}' does not match the "
-                "Indonesian plate format (1-2 letters, 1-4 digits, "
-                "1-3 letters)."
+                f"Teks '{normalized}' tidak sesuai format plat Indonesia "
+                "(1-2 huruf, 1-4 angka, 1-3 huruf)."
             ),
         )
