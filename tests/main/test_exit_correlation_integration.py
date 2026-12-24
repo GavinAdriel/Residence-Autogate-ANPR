@@ -28,6 +28,8 @@ from anpr.core.models import (
     GrantMethod,
     ResidentRecord,
 )
+from anpr.core.normalizer import PlateNormalizer
+from anpr.ui.guard_dashboard import ManualGrantService
 
 pytestmark = pytest.mark.integration
 
@@ -140,8 +142,22 @@ def test_guest_entry_opened_then_closed_by_matching_exit() -> None:
     # 2. OUTBOUND guest later: correlated to the open entry -> gate + EXIT + close.
     outbound_decision = ctrl.handle_detection(_ev(plate, 2), DirectionOutcome.OUTBOUND)
 
-    assert outbound_decision.grant_method is GrantMethod.AUTOMATIC
-    assert outbound_decision.is_exit_anomaly is False
+    # The matched guest exit is surfaced, NOT auto-granted: no gate, no row.
+    assert outbound_decision.grant_method is GrantMethod.NONE
+    assert outbound_decision.is_guest_exit is True
+    assert outbound_decision.surfaced_to_guard is True
+    assert gate.opens == 0
+    assert log.find_open_entry(plate) is not None
+
+    # The guard presses "Buka Gerbang": gate opens, EXIT row written, entry closed.
+    service = ManualGrantService(gate, log, PlateNormalizer())
+    result = service.record_manual_grant(
+        plate,
+        classification=Classification.GUEST,
+        is_exit=True,
+        direction=DirectionOutcome.OUTBOUND,
+    )
+    assert result.recorded is True
     assert gate.opens == 1
 
     # An EXIT row was written and the entry is now CLOSED by it.

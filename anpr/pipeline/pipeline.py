@@ -138,13 +138,13 @@ DEFAULT_OCR_MIN_Y_RATIO = 0.0
 
 # Human-readable reasons attached to events surfaced for manual handling. Kept
 # as constants so the Guard_Dashboard task and tests can match them exactly.
-REVIEW_OCR_NO_TEXT = "OCR produced no readable text; surfaced for manual entry."
-REVIEW_OCR_TIMEOUT = "OCR timed out; surfaced for manual entry."
+# Shown to Indonesian-speaking guards on the dashboard, so they are Indonesian.
+REVIEW_OCR_NO_TEXT = "OCR tidak dapat membaca plat; perlu input manual."
+REVIEW_OCR_TIMEOUT = "Waktu baca OCR habis; perlu input manual."
 REVIEW_OCR_LOW_CONFIDENCE = (
-    "OCR recognition confidence is below the configured threshold; surfaced "
-    "for manual confirmation."
+    "Tingkat keyakinan OCR di bawah ambang batas; perlu konfirmasi manual."
 )
-REVIEW_FORMAT_INVALID = "Plate is format-invalid; surfaced for manual confirmation."
+REVIEW_FORMAT_INVALID = "Format plat tidak valid; perlu konfirmasi manual."
 
 
 def _clamp(value: float, low: float, high: float) -> float:
@@ -558,7 +558,7 @@ class DetectionPipeline:
                 self._descriptor(),
                 exc,
             )
-            self._report_error(f"Camera read failed ({self._descriptor()}): {exc}")
+            self._report_error(f"Gagal membaca kamera ({self._descriptor()}): {exc}")
             self._handle_disconnect("read fault")
             return []
 
@@ -587,7 +587,7 @@ class DetectionPipeline:
                 self._source.open()
             except SourceUnavailable as exc:
                 self._report_error(
-                    f"Camera unavailable ({self._descriptor()}): {exc}"
+                    f"Kamera tidak tersedia ({self._descriptor()}): {exc}"
                 )
                 logger.error(
                     "Failed to open video source '%s'; retrying in %.0f s: %s",
@@ -599,7 +599,7 @@ class DetectionPipeline:
                 continue
             except Exception as exc:  # noqa: BLE001 - any open fault is unavailability
                 self._report_error(
-                    f"Camera unavailable ({self._descriptor()}): {exc}"
+                    f"Kamera tidak tersedia ({self._descriptor()}): {exc}"
                 )
                 logger.error(
                     "Unexpected error opening video source '%s'; retrying in "
@@ -629,8 +629,8 @@ class DetectionPipeline:
         last = self._last_activity if self._last_activity is not None else now
         if now - last >= self._inactivity_timeout_s:
             self._handle_disconnect(
-                f"no frame within inactivity timeout of "
-                f"{self._inactivity_timeout_s:.0f} s"
+                f"tidak ada gambar selama "
+                f"{self._inactivity_timeout_s:.0f} detik"
             )
 
     def _handle_disconnect(self, reason: str) -> None:
@@ -640,7 +640,7 @@ class DetectionPipeline:
         reconnect at the configured interval (Req 1.5, 1.6).
         """
         if reason != "read fault":  # a read fault was already reported
-            self._report_error(f"Camera interrupted ({self._descriptor()}): {reason}")
+            self._report_error(f"Koneksi kamera terputus ({self._descriptor()}): {reason}")
         logger.error(
             "Video source '%s' interrupted (%s); will reconnect in %.0f s.",
             self._descriptor(),
@@ -681,7 +681,7 @@ class DetectionPipeline:
         try:
             detections = self._detector.detect(frame)
         except Exception as exc:  # noqa: BLE001 - report, keep the thread alive
-            self._report_error(f"Vehicle detection failed: {exc}")
+            self._report_error(f"Deteksi kendaraan gagal: {exc}")
             return []
 
         # Publish the frame + detections for the live feed on every processed
@@ -696,7 +696,7 @@ class DetectionPipeline:
             try:
                 processed = self._process_detection(frame, detection, acquired_at)
             except Exception as exc:  # noqa: BLE001 - e.g. DB insert failure
-                self._report_error(f"DB insert / processing failed: {exc}")
+                self._report_error(f"Gagal menyimpan ke database / memproses: {exc}")
                 continue
             # A resolved track is skipped before OCR and yields no event.
             if processed is not None:
@@ -789,19 +789,21 @@ class DetectionPipeline:
         if ocr_result.text is None:
             return self._surface(event, acquired_at, REVIEW_OCR_NO_TEXT)
 
-        # Req 3.4: confidence strictly below the OCR threshold is low-confidence,
-        # retaining the text and confidence, surfaced for manual confirmation.
-        if ocr_result.confidence < self._ocr_confidence_threshold:
-            return self._surface(event, acquired_at, REVIEW_OCR_LOW_CONFIDENCE)
-
-        # Normalize the confident reading.
+        # Normalize the reading. A confidence below the OCR threshold no longer
+        # forces manual review on its own: a low-confidence read that still
+        # passes the Indonesian plate format validation is classified as
+        # Resident / Guest like any other read.
+        low_confidence = ocr_result.confidence < self._ocr_confidence_threshold
         normalization = self._normalizer.normalize(ocr_result.text)
         event.normalized_plate = normalization.normalized
         event.is_format_valid = normalization.is_valid
         event.normalization_reason = normalization.reason
 
-        # Req 4.5: a format-invalid plate surfaces the raw text + reason.
+        # Req 4.5: a format-invalid plate surfaces the raw text + reason. When
+        # the read was also low-confidence, report that as the reason (Req 3.4).
         if not normalization.is_valid:
+            if low_confidence:
+                return self._surface(event, acquired_at, REVIEW_OCR_LOW_CONFIDENCE)
             reason = normalization.reason or REVIEW_FORMAT_INVALID
             return self._surface(event, acquired_at, reason)
 
@@ -953,7 +955,7 @@ class DetectionPipeline:
     ) -> None:
         """Log and report the current error to the optional ``on_error`` sink."""
         plate = (event.normalized_plate or event.ocr_text) if event is not None else None
-        text = f"{message} (plate: {plate})" if plate else message
+        text = f"{message} (plat: {plate})" if plate else message
         logger.error("Current error: %s", text)
         if self._on_error is not None:
             try:
@@ -996,6 +998,7 @@ class DetectionPipeline:
         # label it distinctly and record a permit as an EXIT (Req 5.3, 5.4),
         # regardless of which surfacing path runs below.
         event.is_exit_anomaly = bool(getattr(decision, "is_exit_anomaly", False))
+        event.is_guest_exit = bool(getattr(decision, "is_guest_exit", False))
         if not getattr(decision, "surfaced_to_guard", False):
             return
 
@@ -1004,7 +1007,7 @@ class DetectionPipeline:
         if getattr(decision, "is_error", False):
             event.needs_manual_review = True
             event.manual_review_reason = decision.reason
-            self._report_error(decision.reason or "Unknown error", event)
+            self._report_error(decision.reason or "Kesalahan tidak diketahui", event)
             return
 
         # A tracked guest's surfacing is deduplicated per track elsewhere.
@@ -1102,7 +1105,7 @@ class DetectionPipeline:
         try:
             return self._source.descriptor
         except Exception:  # noqa: BLE001 - a missing descriptor must not crash logs
-            return "<unknown source>"
+            return "<sumber tidak diketahui>"
 
 
 # ---------------------------------------------------------------------------

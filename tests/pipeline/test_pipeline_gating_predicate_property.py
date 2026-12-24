@@ -178,7 +178,6 @@ def test_pipeline_routes_to_handle_detection_iff_confident_and_valid(
     confident_and_valid = (
         (not timed_out)
         and (text is not None)
-        and (confidence >= effective_threshold)
         and is_valid
     )
 
@@ -210,6 +209,7 @@ def test_pipeline_routes_to_handle_detection_iff_confident_and_valid(
         elif text is None:
             expected_reason = REVIEW_OCR_NO_TEXT
         elif confidence < effective_threshold:
+            # Format-invalid AND low-confidence reports the low-confidence reason.
             expected_reason = REVIEW_OCR_LOW_CONFIDENCE
         else:  # normalization rejected the plate as format-invalid
             expected_reason = normalizer._INVALID_REASON or REVIEW_FORMAT_INVALID

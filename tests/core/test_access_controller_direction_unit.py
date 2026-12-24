@@ -188,7 +188,11 @@ def test_outbound_resident_without_open_entry_still_exits() -> None:
 # ----------------------------------------------------------------------
 @pytest.mark.unit
 def test_outbound_guest_with_open_entry_exits_and_closes() -> None:
-    """OUTBOUND guest matched to an open entry: gate + EXIT row + close (Req 5.2)."""
+    """OUTBOUND guest matched to an open entry: surfaced, never auto-granted.
+
+    The guard's "Buka Gerbang" press opens the gate, writes the EXIT row and
+    closes the entry, so the controller does none of those itself.
+    """
     gate = FakeGate()
     log = FakeEventLog(open_entry=_open_entry())
     ctrl = _controller(FakeResidentRepository(record=None), gate, log)
@@ -196,13 +200,15 @@ def test_outbound_guest_with_open_entry_exits_and_closes() -> None:
     decision = ctrl.handle_detection(_event(), DirectionOutcome.OUTBOUND)
 
     assert decision.classification is Classification.GUEST
-    assert decision.grant_method is GrantMethod.AUTOMATIC
-    assert gate.open_calls
-    assert log.find_calls == ["B1234XYZ"]
-    row = log.records[0]
-    assert row.event_kind is EventKind.EXIT
-    assert log.close_calls == [(10, row.log_id)]
+    assert decision.grant_method is GrantMethod.NONE
+    assert decision.surfaced_to_guard is True
+    assert decision.is_guest_exit is True
     assert decision.is_exit_anomaly is False
+    assert decision.gate_requested is False
+    assert gate.open_calls == []
+    assert log.find_calls == ["B1234XYZ"]
+    assert log.records == []
+    assert log.close_calls == []
 
 
 @pytest.mark.unit
@@ -224,22 +230,22 @@ def test_outbound_guest_without_open_entry_is_exit_anomaly() -> None:
 
 
 @pytest.mark.unit
-def test_outbound_guest_close_failure_does_not_fail_the_exit() -> None:
-    """A close that raises never fails the already-granted exit (Req 5.6)."""
+def test_outbound_guest_lookup_failure_surfaces_error() -> None:
+    """An open-entry lookup fault surfaces an error and grants nothing."""
     gate = FakeGate()
     log = FakeEventLog(open_entry=_open_entry())
 
-    def _raise(entry_log_id: int, closed_by_log_id: int) -> int:
+    def _raise(plate: str) -> None:
         raise RuntimeError("db hiccup")
 
-    log.close_entry = _raise  # type: ignore[assignment]
+    log.find_open_entry = _raise  # type: ignore[assignment]
     ctrl = _controller(FakeResidentRepository(record=None), gate, log)
 
     decision = ctrl.handle_detection(_event(), DirectionOutcome.OUTBOUND)
 
-    # Exit still authorized and logged despite the close failure.
-    assert decision.grant_method is GrantMethod.AUTOMATIC
-    assert len(log.records) == 1
+    assert decision.is_error is True
+    assert decision.gate_requested is False
+    assert gate.open_calls == []
 
 
 # ----------------------------------------------------------------------

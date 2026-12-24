@@ -103,7 +103,7 @@ class SimulatedGate:
         logger.info("Simulated gate-open action for event %s", event_id)
         return GateResult(
             success=True,
-            detail=f"Simulated gate-open succeeded for event {event_id}.",
+            detail=f"Simulasi buka gerbang berhasil untuk kejadian {event_id}.",
         )
 
 
@@ -163,7 +163,7 @@ class HardwareGate:
         try:
             self._interface.send_open_signal(event_id)
         except Exception as exc:  # noqa: BLE001 - any interface fault is a failure
-            detail = f"Hardware interface error issuing gate-open signal: {exc}"
+            detail = f"Kesalahan perangkat keras saat mengirim sinyal buka gerbang: {exc}"
             logger.error("Gate-open failed for event %s: %s", event_id, detail)
             return GateResult(success=False, detail=detail)
 
@@ -173,7 +173,7 @@ class HardwareGate:
             try:
                 acknowledged = self._interface.poll_acknowledgement(event_id)
             except Exception as exc:  # noqa: BLE001 - any interface fault is a failure
-                detail = f"Hardware interface error awaiting acknowledgement: {exc}"
+                detail = f"Kesalahan perangkat keras saat menunggu konfirmasi gerbang: {exc}"
                 logger.error("Gate-open failed for event %s: %s", event_id, detail)
                 return GateResult(success=False, detail=detail)
 
@@ -181,14 +181,14 @@ class HardwareGate:
                 logger.info("Gate-open acknowledged by hardware for event %s", event_id)
                 return GateResult(
                     success=True,
-                    detail=f"Hardware gate-open acknowledged for event {event_id}.",
+                    detail=f"Gerbang terbuka, dikonfirmasi perangkat keras untuk kejadian {event_id}.",
                 )
 
             # Timed out waiting for the acknowledgement (Req 6.5).
             if self._clock() >= deadline:
                 detail = (
-                    "Hardware gate-open acknowledgement timed out after "
-                    f"{self._response_timeout_s:g} s."
+                    "Konfirmasi buka gerbang dari perangkat keras tidak diterima "
+                    f"dalam {self._response_timeout_s:g} detik."
                 )
                 logger.error("Gate-open failed for event %s: %s", event_id, detail)
                 return GateResult(success=False, detail=detail)

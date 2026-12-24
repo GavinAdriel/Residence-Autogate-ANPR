@@ -468,9 +468,30 @@ def test_default_ocr_invoker_times_out_a_slow_read():
 
 
 @pytest.mark.unit
-def test_confidence_strictly_below_threshold_is_low_confidence():
+def test_low_confidence_format_valid_plate_is_still_classified():
     detection = Detection(box=BoundingBox(0, 0, 20, 10), confidence=0.9, track_id=1)
     ocr = FakeOcr(OcrResult(text="B1234CD", confidence=0.69))  # below 0.70
+    access = FakeAccessController()
+    pipeline, *_ = make_pipeline(
+        detector=FakeDetector([detection]),
+        ocr=ocr,
+        access=access,
+        ocr_confidence_threshold=0.70,
+    )
+
+    [event] = pipeline.process_frame(a_frame(), acquired_at=0.0)
+
+    # A format-valid plate is routed to the access controller despite low OCR
+    # confidence, so it is classified Resident / Guest.
+    assert event.manual_review_reason != REVIEW_OCR_LOW_CONFIDENCE
+    assert event.ocr_confidence == 0.69
+    assert len(access.detection_events) == 1
+
+
+@pytest.mark.unit
+def test_low_confidence_format_invalid_plate_is_surfaced():
+    detection = Detection(box=BoundingBox(0, 0, 20, 10), confidence=0.9, track_id=1)
+    ocr = FakeOcr(OcrResult(text="123456", confidence=0.69))  # below 0.70
     access = FakeAccessController()
     pipeline, *_ = make_pipeline(
         detector=FakeDetector([detection]),
@@ -484,7 +505,7 @@ def test_confidence_strictly_below_threshold_is_low_confidence():
     assert event.needs_manual_review is True
     assert event.manual_review_reason == REVIEW_OCR_LOW_CONFIDENCE
     assert event.ocr_confidence == 0.69  # text + confidence retained
-    # Low-confidence reads never reach the access controller (Req 7.4).
+    # Format-invalid reads never reach the access controller (Req 7.4).
     assert access.detection_events == []
 
 

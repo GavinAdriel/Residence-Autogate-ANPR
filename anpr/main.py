@@ -714,7 +714,7 @@ def main(
             f"not installed: {exc}"
         ) from exc
 
-    from anpr.ui.guard_dashboard import GuardDashboard
+    from anpr.ui.guard_dashboard import GuardDashboard, feed_title
 
     # --- Configuration + non-GUI components (Req 14.2, 14.4, 14.5) ----------
     config = create_config_provider(config_path)
@@ -814,13 +814,11 @@ def main(
         # The primary pane renders the primary (inbound) camera feed; in
         # dual-camera mode every other camera gets its own live pane.
         frame_provider=primary.pipeline.latest_feed,
-        primary_feed_title=(
-            f"Live Feed - {primary.label.title()}"
-            if len(camera_pipelines) > 1
-            else "Live Feed"
+        primary_feed_title=feed_title(
+            primary.label if len(camera_pipelines) > 1 else None
         ),
         extra_feeds=[
-            (f"Live Feed - {cp.label.title()}", cp.pipeline.latest_feed)
+            (feed_title(cp.label), cp.pipeline.latest_feed)
             for cp in camera_pipelines
             if cp is not primary
         ],

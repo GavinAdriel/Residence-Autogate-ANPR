@@ -195,6 +195,10 @@ class DetectionEvent:
     # entry distinctly ("leaving without a ticket") and record a guard permit as
     # an EXIT row rather than a plain manual grant.
     is_exit_anomaly: bool = False
+    # True when surfaced as an OUTBOUND guest exit whose open entry ticket was
+    # found. The guard must still press "Buka Gerbang"; the permit is recorded as
+    # an EXIT row and closes the matched entry.
+    is_guest_exit: bool = False
 
 
 # ---------------------------------------------------------------------------
@@ -225,6 +229,9 @@ class AccessDecision:
     # (dual-camera-exit-correlation Req 5.3). Lets the Guard_Dashboard present a
     # "leaving without a ticket" anomaly distinctly from a normal guest entry.
     is_exit_anomaly: bool = False
+    # True when an OUTBOUND guest detection matched an open entry ticket. The
+    # exit is NOT auto-granted: it is surfaced and needs the guard's button.
+    is_guest_exit: bool = False
     # True when the decision was caused by a system fault (e.g. a DB lookup
     # failure). Such faults are reported as a current-error message instead of
     # being queued for manual review.

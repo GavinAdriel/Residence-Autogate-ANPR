@@ -227,7 +227,7 @@ class AccessController:
             decision.gate_requested = False  # no gate (Req 4.6)
             decision.surfaced_to_guard = True  # surface (Req 4.6)
             decision.is_error = True
-            decision.reason = f"Resident lookup failed: {exc}"
+            decision.reason = f"Gagal mencari data penghuni di database: {exc}"
             # Exactly one record for the detection (Req 4.7). No resident is
             # known, so Vehicle_ID is written as NULL.
             self._append_record(ev, normalized_plate, decision, None, direction)
@@ -259,13 +259,13 @@ class AccessController:
         decision.gate_requested = True
         if gate_result.success:
             decision.grant_method = GrantMethod.AUTOMATIC  # (Req 4.3)
-            decision.reason = "Resident matched; automatic gate-open requested."
+            decision.reason = "Penghuni dikenali; gerbang diminta terbuka otomatis."
         else:
             # The gate-open was requested but the gate reported failure; the
             # attempt still occurred (Req 4.4).
             decision.grant_method = GrantMethod.NONE
             decision.reason = (
-                f"Resident matched; gate-open failed: {gate_result.detail}"
+                f"Penghuni dikenali; gagal membuka gerbang: {gate_result.detail}"
             )
 
         record = self._append_record(
@@ -300,7 +300,7 @@ class AccessController:
         decision.gate_requested = False
         decision.surfaced_to_guard = True
         decision.detected_plate = normalized_plate
-        decision.reason = "No resident match; surfaced for manual decision."
+        decision.reason = "Bukan penghuni terdaftar; perlu keputusan petugas."
         return decision
 
     def _handle_guest_exit(
@@ -329,7 +329,7 @@ class AccessController:
             decision.gate_requested = False
             decision.surfaced_to_guard = True
             decision.is_error = True
-            decision.reason = f"Exit open-entry lookup failed: {exc}"
+            decision.reason = f"Gagal mencari tiket masuk di database: {exc}"
             return decision
 
         if open_entry is None:
@@ -339,32 +339,21 @@ class AccessController:
             decision.surfaced_to_guard = True
             decision.is_exit_anomaly = True
             decision.reason = (
-                "Exit with no matching entry ticket (Exit_Anomaly); "
-                "surfaced for manual decision."
+                "Keluar tanpa tiket masuk yang cocok; perlu keputusan petugas."
             )
             return decision
 
-        # Matched open entry (Req 5.2): gate + one EXIT row + close the entry.
-        gate_result = self._gate_controller.open_gate(self._event_id(ev))
-        decision.gate_requested = True
-        if gate_result.success:
-            decision.grant_method = GrantMethod.AUTOMATIC
-            decision.reason = (
-                "Exiting guest matched an open entry; automatic gate-open "
-                "requested and entry closed."
-            )
-        else:
-            decision.grant_method = GrantMethod.NONE
-            decision.reason = (
-                f"Exiting guest matched an open entry; gate-open failed: "
-                f"{gate_result.detail}"
-            )
-
-        exit_record = self._append_record(
-            ev, normalized_plate, decision, None, DirectionOutcome.OUTBOUND
+        # Matched open entry: a guest exit is never auto-granted. Surface it to
+        # the guard; the guard's "Buka Gerbang" press opens the gate, writes the
+        # EXIT row and closes the matched entry. Nothing is written here.
+        decision.grant_method = GrantMethod.NONE
+        decision.gate_requested = False
+        decision.surfaced_to_guard = True
+        decision.is_guest_exit = True
+        decision.reason = (
+            "Tamu keluar cocok dengan tiket masuk; tekan Buka Gerbang untuk "
+            "mengizinkan."
         )
-        if exit_record is not None:
-            self._close_entry_record(open_entry, exit_record)
         return decision
 
     # ------------------------------------------------------------------

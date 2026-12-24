@@ -95,6 +95,7 @@ try:  # PyQt5 is a pinned runtime dependency; guard so the module stays
         QListWidgetItem,
         QMainWindow,
         QPushButton,
+        QSizePolicy,
         QVBoxLayout,
         QWidget,
     )
@@ -135,6 +136,9 @@ class GuardConfig:
     max_update_latency_ms: int = DEFAULT_MAX_UPDATE_LATENCY_MS
     max_surfacing_latency_ms: int = DEFAULT_MAX_SURFACING_LATENCY_MS
     manual_plate_max_len: int = DEFAULT_MANUAL_PLATE_MAX_LEN
+    # OCR trigger line as a fraction of frame height (pipeline.ocr_min_y_ratio);
+    # 0 means OCR runs everywhere, so no zone is drawn.
+    ocr_min_y_ratio: float = 0.0
 
     @property
     def feed_interval_ms(self) -> int:
@@ -169,6 +173,7 @@ class GuardConfig:
             manual_plate_max_len=int(
                 _cfg(config, "ui.guard.manual_plate_max_len", DEFAULT_MANUAL_PLATE_MAX_LEN)
             ),
+            ocr_min_y_ratio=float(_cfg(config, "pipeline.ocr_min_y_ratio", 0.0)),
         )
 
 
@@ -205,24 +210,33 @@ _GREY_BANNER = ("#f3f4f6", "#d1d5db", "#4b5563")
 _RED_BANNER = ("#fee2e2", "#dc2626", "#991b1b")
 _GREEN_BANNER = ("#dcfce7", "#16a34a", "#166534")
 
+# Width split between the live-feed column and the info/controls column. The
+# feeds only need to show the vehicle; the right column carries the large text
+# and buttons the guard reads and presses, so it gets the larger share (60%).
+_FEED_COLUMN_STRETCH = 2
+_INFO_COLUMN_STRETCH = 3
+
+# Font sizes are set per widget type (not only on #central) because Qt style
+# sheets do not propagate font settings from a parent to its children.
 _DASHBOARD_STYLE = """
-QWidget#central { background: #f3f4f6; font-family: 'Segoe UI', Arial; font-size: 13px; }
+QWidget#central { background: #f3f4f6; font-family: 'Segoe UI', Arial; font-size: 16px; }
+QLabel { font-size: 16px; }
 QFrame#statusBar { background: #111827; border-radius: 6px; }
-QLabel#appTitle { color: white; font-size: 16px; font-weight: bold; }
-QLabel#barText { color: #e5e7eb; margin-right: 12px; }
-QLabel#dot { font-size: 16px; }
+QLabel#appTitle { color: white; font-size: 22px; font-weight: bold; }
+QLabel#barText { color: #e5e7eb; margin-right: 12px; font-size: 16px; }
+QLabel#dot { font-size: 18px; }
 QFrame#card { background: white; border-radius: 6px; }
-QFrame#panel { background: #1f2937; border-radius: 6px; }
-QLabel#panelTitle { color: #9ca3af; }
-QLabel#feed { background: #111827; color: #9ca3af; }
-QLabel#caption { color: #6b7280; font-size: 11px; font-weight: bold; }
-QLabel#plate { font-size: 34px; font-weight: bold; color: #111827; }
-QLabel#muted { color: #6b7280; }
-QLabel#badge { color: white; font-weight: bold; padding: 4px 14px; border-radius: 12px; }
-QPushButton { padding: 6px 14px; border-radius: 4px; border: 1px solid #d1d5db; background: #f9fafb; }
-QPushButton#primary { background: #16a34a; color: white; font-weight: bold; border: none; padding: 8px 18px; }
-QLineEdit { padding: 6px; border: 1px solid #d1d5db; border-radius: 4px; }
-QListWidget { border: 1px solid #e5e7eb; border-radius: 4px; font-family: 'Segoe UI', Arial; font-size: 12px; }
+QFrame#panel { background: #1f2937; border-radius: 4px; }
+QLabel#panelTitle { color: #9ca3af; font-size: 13px; }
+QLabel#feed { background: #111827; color: #9ca3af; font-size: 14px; }
+QLabel#caption { color: #6b7280; font-size: 15px; font-weight: bold; }
+QLabel#plate { font-size: 56px; font-weight: bold; color: #111827; }
+QLabel#muted { color: #6b7280; font-size: 16px; }
+QLabel#badge { color: white; font-weight: bold; font-size: 18px; padding: 6px 18px; border-radius: 14px; }
+QPushButton { font-size: 17px; padding: 10px 18px; border-radius: 6px; border: 1px solid #d1d5db; background: #f9fafb; }
+QPushButton#primary { font-size: 20px; background: #16a34a; color: white; font-weight: bold; border: none; padding: 14px 26px; }
+QLineEdit { font-size: 22px; padding: 10px; border: 1px solid #d1d5db; border-radius: 6px; }
+QListWidget { border: 1px solid #e5e7eb; border-radius: 4px; font-family: 'Segoe UI', Arial; font-size: 16px; }
 """
 
 
@@ -245,11 +259,30 @@ def _caption(text: str, parent: Any) -> Any:
     return label
 
 
+def _feed_view(parent: Any, min_size: tuple[int, int]) -> Any:
+    """Dark label that shows one live camera feed.
+
+    The size policy is ``Ignored`` so the rendered frame (scaled to the label's
+    own size) never props the column open: the layout stretch alone decides
+    how wide the feed column is, leaving the rest to the info column.
+    """
+    label = QLabel("Belum ada gambar", parent)
+    label.setObjectName("feed")
+    label.setAlignment(Qt.AlignCenter)
+    label.setMinimumSize(*min_size)
+    label.setSizePolicy(QSizePolicy.Ignored, QSizePolicy.Ignored)
+    label.setScaledContents(False)
+    return label
+
+
 def _titled(title: str, content: Any, parent: Any) -> Any:
     """Wrap ``content`` in a dark panel with a title line (live-feed panes)."""
     frame = QFrame(parent)
     frame.setObjectName("panel")
     layout = QVBoxLayout(frame)
+    # Tight padding: the feed should fill its pane, not sit in a wide border.
+    layout.setContentsMargins(4, 2, 4, 4)
+    layout.setSpacing(2)
     heading = QLabel(title, frame)
     heading.setObjectName("panelTitle")
     layout.addWidget(heading)
@@ -257,24 +290,80 @@ def _titled(title: str, content: Any, parent: Any) -> Any:
     return frame
 
 
+# ---------------------------------------------------------------------------
+# Indonesian UI labels
+# ---------------------------------------------------------------------------
+# The dashboard is operated by Indonesian-speaking guards, so every visible
+# string is Indonesian. Code, docstrings and log messages stay in English.
+
+# Live-feed pane title; the status bar derives "Kamera: <side>" from it.
+FEED_TITLE = "Pantauan Langsung"
+# Camera side (the ``cameras.*`` config key) -> visible label.
+_SIDE_LABELS = {"inbound": "Masuk", "outbound": "Keluar"}
+# Prefix marking an Exit_Anomaly (vehicle leaving with no entry ticket) in the
+# review queue (dual-camera-exit-correlation Req 5.3).
+EXIT_ANOMALY_TAG = "[KELUAR - TANPA TIKET]"
+# Prefix marking a guest exit whose entry ticket matched; the guard must still
+# press "Buka Gerbang" to let the guest out.
+GUEST_EXIT_TAG = "[KELUAR - TIKET COCOK]"
+
+_CLASSIFICATION_LABELS = {
+    Classification.RESIDENT: "Penghuni",
+    Classification.GUEST: "Tamu",
+}
+_DIRECTION_LABELS = {
+    DirectionOutcome.INBOUND: "Masuk",
+    DirectionOutcome.OUTBOUND: "Keluar",
+    DirectionOutcome.UNDETERMINED: "Arah tidak diketahui",
+}
+_EVENT_KIND_LABELS = {
+    EventKind.ENTRY: "Catatan Masuk",
+    EventKind.EXIT: "Catatan Keluar",
+    EventKind.MANUAL: "Manual",
+    EventKind.ANOMALY: "Anomali",
+    EventKind.REVIEW: "Tinjauan",
+}
+
+
+def feed_title(side: Optional[str] = None) -> str:
+    """Visible title of a live-feed pane, e.g. ``Pantauan Langsung - Masuk``.
+
+    ``side`` is the camera's config key (``inbound`` / ``outbound``); ``None``
+    gives the plain title used in single-camera mode.
+    """
+    if not side:
+        return FEED_TITLE
+    label = _SIDE_LABELS.get(side.lower(), side.title())
+    return f"{FEED_TITLE} - {label}"
+
+
+def _label(mapping: dict, value: Any) -> Optional[str]:
+    """Indonesian label for an enum member, falling back to its raw value."""
+    if value is None:
+        return None
+    return mapping.get(value, getattr(value, "value", str(value)))
+
+
 def _outcome_text(event: DetectionEvent) -> str:
     """One-line outcome for a classified detection."""
     if getattr(event, "is_exit_anomaly", False):
-        return "Exit without entry ticket - guard decision needed"
+        return "Keluar tanpa tiket masuk - perlu keputusan petugas"
+    if getattr(event, "is_guest_exit", False):
+        return "Tamu keluar (tiket cocok) - menunggu petugas"
     if event.classification is Classification.RESIDENT:
-        return "Resident matched - gate open requested"
+        return "Penghuni dikenali - gerbang diminta terbuka"
     if event.classification is Classification.GUEST:
-        return "Guest - waiting for guard"
+        return "Tamu - menunggu petugas"
     return ""
 
 
 def _direction_style(direction: Optional[DirectionOutcome]) -> tuple[str, str]:
     """Return ``(text, colour)`` for the direction badge."""
     if direction is DirectionOutcome.INBOUND:
-        return "INBOUND", _BLUE
+        return "MASUK", _BLUE
     if direction is DirectionOutcome.OUTBOUND:
-        return "OUTBOUND", _PURPLE
-    return "DIRECTION ?", _GREY
+        return "KELUAR", _PURPLE
+    return "ARAH ?", _GREY
 
 
 def _now_iso() -> str:
@@ -453,7 +542,7 @@ class ManualGrantService:
             return ManualGrantResult(
                 gate_success=False,
                 recorded=False,
-                detail=gate_result.detail or "Gate-open action failed.",
+                detail=gate_result.detail or "Gagal membuka gerbang.",
                 record=None,
             )
 
@@ -523,19 +612,48 @@ class ManualGrantService:
             return ManualGrantResult(
                 gate_success=True,
                 recorded=False,
-                detail=f"Gate opened, but recording the manual grant failed: {exc}",
+                detail=f"Gerbang terbuka, tetapi gagal mencatat izin manual ke database: {exc}",
                 record=record,
             )
 
         # Link the capture to the freshly written log row (Images.Log_ID FK).
         self._maybe_link_image(captured, record)
 
+        # A permitted exit closes the plate's open entry ticket, best effort.
+        if is_exit and normalized_plate:
+            self._close_open_entry(normalized_plate, record)
+
         return ManualGrantResult(
             gate_success=True,
             recorded=True,
-            detail=gate_result.detail or "Gate opened; manual grant recorded.",
+            detail=gate_result.detail or "Gerbang dibuka; izin manual tercatat.",
             record=record,
         )
+
+    def _close_open_entry(self, normalized_plate: str, exit_record: EventRecord) -> None:
+        """Close the plate's open entry with the exit row's Log_ID (best effort).
+
+        The gate already opened and the exit row is written, so any lookup or
+        close fault (or a repository without the dual-camera surface) is logged
+        and swallowed rather than failing the guard's action.
+        """
+        finder = getattr(self._event_log, "find_open_entry", None)
+        closer = getattr(self._event_log, "close_entry", None)
+        if not callable(finder) or not callable(closer):
+            return
+        try:
+            open_entry = finder(normalized_plate)
+            if (
+                open_entry is None
+                or open_entry.log_id is None
+                or exit_record.log_id is None
+            ):
+                return
+            closer(open_entry.log_id, exit_record.log_id)
+        except Exception:  # noqa: BLE001 - bookkeeping must not fail the exit
+            logger.error(
+                "Failed to close open entry for plate %r.", normalized_plate, exc_info=True
+            )
 
     def _maybe_capture(
         self, frame: Optional[Frame], event_id: str
@@ -624,7 +742,7 @@ class GuardDashboard(QMainWindow):  # type: ignore[misc,valid-type]
         config: Optional[ConfigProvider] = None,
         image_store: Optional[ImageStore] = None,
         frame_provider: Optional[Callable[[], Optional[tuple[Frame, list]]]] = None,
-        primary_feed_title: str = "Live Feed",
+        primary_feed_title: str = FEED_TITLE,
         extra_feeds: Optional[
             Sequence[tuple[str, Callable[[], Optional[tuple[Frame, list]]]]]
         ] = None,
@@ -689,7 +807,7 @@ class GuardDashboard(QMainWindow):  # type: ignore[misc,valid-type]
         # Last action outcome, retained for tests and status display.
         self.last_grant_result: Optional[ManualGrantResult] = None
 
-        self.setWindowTitle("ANPR Autogate - Guard Dashboard")
+        self.setWindowTitle("ANPR Autogate - Dasbor Petugas")
         self._build_ui()
 
         # Feed refresh timer: fires often enough to guarantee >= min fps
@@ -721,8 +839,8 @@ class GuardDashboard(QMainWindow):  # type: ignore[misc,valid-type]
         central.setObjectName("central")
         central.setStyleSheet(_DASHBOARD_STYLE)
         outer = QVBoxLayout(central)
-        outer.setContentsMargins(10, 10, 10, 10)
-        outer.setSpacing(10)
+        outer.setContentsMargins(6, 6, 6, 6)
+        outer.setSpacing(6)
 
         # --- Top status bar: title + camera / DB health dots ---------------
         bar = QFrame(central)
@@ -738,14 +856,14 @@ class GuardDashboard(QMainWindow):  # type: ignore[misc,valid-type]
         for cam_title in camera_titles:
             dot = QLabel("\u25CF", bar)
             dot.setObjectName("dot")
-            text = QLabel(cam_title.replace("Live Feed", "Camera").replace(" - ", ": "), bar)
+            text = QLabel(cam_title.replace(FEED_TITLE, "Kamera").replace(" - ", ": "), bar)
             text.setObjectName("barText")
             bar_layout.addWidget(dot)
             bar_layout.addWidget(text)
             self._cam_dots.append(dot)
         self._db_dot = QLabel("\u25CF", bar)
         self._db_dot.setObjectName("dot")
-        db_text = QLabel("DB", bar)
+        db_text = QLabel("Database", bar)
         db_text.setObjectName("barText")
         bar_layout.addWidget(self._db_dot)
         bar_layout.addWidget(db_text)
@@ -755,40 +873,33 @@ class GuardDashboard(QMainWindow):  # type: ignore[misc,valid-type]
         self._feed_last_seen: list[Optional[float]] = [None] * len(self._cam_dots)
 
         body = QHBoxLayout()
-        body.setSpacing(10)
+        body.setSpacing(8)
         outer.addLayout(body, 1)
 
         # --- Left: live feeds ----------------------------------------------
         feed_column = QVBoxLayout()
+        feed_column.setSpacing(6)
         multi = bool(self._extra_feeds)
-        min_size = (400, 260) if multi else (480, 360)
+        min_size = (280, 210) if multi else (320, 240)
 
-        self._feed_label = QLabel("No feed", central)
-        self._feed_label.setObjectName("feed")
-        self._feed_label.setAlignment(Qt.AlignCenter)
-        self._feed_label.setMinimumSize(*min_size)
-        self._feed_label.setScaledContents(False)
+        self._feed_label = _feed_view(central, min_size)
         feed_column.addWidget(_titled(self._primary_feed_title, self._feed_label, central), 1)
 
         for extra_title, _provider in self._extra_feeds:
-            extra_label = QLabel("No feed", central)
-            extra_label.setObjectName("feed")
-            extra_label.setAlignment(Qt.AlignCenter)
-            extra_label.setMinimumSize(*min_size)
-            extra_label.setScaledContents(False)
+            extra_label = _feed_view(central, min_size)
             self._extra_feed_labels.append(extra_label)
             feed_column.addWidget(_titled(extra_title, extra_label, central), 1)
-        body.addLayout(feed_column, 2)
+        body.addLayout(feed_column, _FEED_COLUMN_STRETCH)
 
         # --- Right column: cards -------------------------------------------
         right = QVBoxLayout()
-        right.setSpacing(10)
+        right.setSpacing(8)
 
         # Current vehicle card (Req 12.2).
         vehicle = QFrame(central)
         vehicle.setObjectName("card")
         v_layout = QVBoxLayout(vehicle)
-        v_layout.addWidget(_caption("CURRENT VEHICLE", vehicle))
+        v_layout.addWidget(_caption("KENDARAAN SAAT INI", vehicle))
         self._plate_value = QLabel("-", vehicle)
         self._plate_value.setObjectName("plate")
         v_layout.addWidget(self._plate_value)
@@ -803,10 +914,10 @@ class GuardDashboard(QMainWindow):  # type: ignore[misc,valid-type]
         _set_badge(self._tag_value, "-", _GREY)
         _set_badge(self._direction_value, "-", _GREY)
         v_layout.addLayout(badges)
-        self._timestamp_value = QLabel("Time: -", vehicle)
+        self._timestamp_value = QLabel("Waktu: -", vehicle)
         self._timestamp_value.setObjectName("muted")
         v_layout.addWidget(self._timestamp_value)
-        self._outcome_value = QLabel("Waiting for a vehicle...", vehicle)
+        self._outcome_value = QLabel("Menunggu kendaraan...", vehicle)
         self._outcome_value.setObjectName("muted")
         self._outcome_value.setWordWrap(True)
         v_layout.addWidget(self._outcome_value)
@@ -824,24 +935,24 @@ class GuardDashboard(QMainWindow):  # type: ignore[misc,valid-type]
         self._db_label.setWordWrap(True)
         self._db_label.setObjectName("banner")
         right.addWidget(self._db_label)
-        self._set_banner(self._db_label, "NO DB INSERTS YET", "", _GREY_BANNER)
+        self._set_banner(self._db_label, "BELUM ADA DATA TERSIMPAN", "", _GREY_BANNER)
 
         # Guest / manual control card (Req 12.3-12.7).
         control = QFrame(central)
         control.setObjectName("card")
         c_layout = QVBoxLayout(control)
-        c_layout.addWidget(_caption("GUEST / MANUAL CONTROL", control))
+        c_layout.addWidget(_caption("TAMU / KONTROL MANUAL", control))
 
         row = QHBoxLayout()
         self._plate_input = QLineEdit(control)
-        self._plate_input.setPlaceholderText("Plate (auto-filled for a guest, editable)")
+        self._plate_input.setPlaceholderText("Nomor plat (terisi otomatis untuk tamu, bisa diubah)")
         # Req 12.3: accept up to the configured maximum character length.
         self._plate_input.setMaxLength(self._guard_config.manual_plate_max_len)
         # ``textEdited`` fires only on user keystrokes (not programmatic
         # ``setText``) so an in-progress correction is never clobbered.
         self._plate_input.textEdited.connect(self._on_plate_text_edited)
         row.addWidget(self._plate_input, 1)
-        self._open_gate_button = QPushButton("Open Gate", control)
+        self._open_gate_button = QPushButton("Buka Gerbang", control)
         self._open_gate_button.setObjectName("primary")
         self._open_gate_button.clicked.connect(self._on_open_gate_clicked)
         row.addWidget(self._open_gate_button)
@@ -849,17 +960,21 @@ class GuardDashboard(QMainWindow):  # type: ignore[misc,valid-type]
 
         self._status_label = QLabel("", control)
         self._status_label.setWordWrap(True)
+        # Hidden until there is a status, so an empty line does not take
+        # vertical space from the activity list on smaller screens.
+        self._status_label.setVisible(False)
         c_layout.addWidget(self._status_label)
 
-        c_layout.addWidget(_caption("Guest / exit-anomaly queue", control))
+        c_layout.addWidget(_caption("ANTREAN TAMU / KELUAR TANPA TIKET", control))
         self._review_list = QListWidget(control)
-        self._review_list.setMaximumHeight(90)
+        # Taller than before so ~4 entries fit at the larger font.
+        self._review_list.setMaximumHeight(120)
         self._review_list.setWordWrap(True)
         self._review_list.setHorizontalScrollBarPolicy(Qt.ScrollBarAlwaysOff)
         # Selecting a surfaced guest pre-fills the manual plate input (Req 12.3).
         self._review_list.currentItemChanged.connect(self._on_review_selection_changed)
         c_layout.addWidget(self._review_list)
-        self._resolve_button = QPushButton("Resolve selected", control)
+        self._resolve_button = QPushButton("Selesaikan yang dipilih", control)
         self._resolve_button.clicked.connect(self._on_resolve_clicked)
         c_layout.addWidget(self._resolve_button)
         right.addWidget(control)
@@ -868,7 +983,7 @@ class GuardDashboard(QMainWindow):  # type: ignore[misc,valid-type]
         activity = QFrame(central)
         activity.setObjectName("card")
         a_layout = QVBoxLayout(activity)
-        a_layout.addWidget(_caption("RECENT ACTIVITY", activity))
+        a_layout.addWidget(_caption("AKTIVITAS TERBARU", activity))
         self._activity_list = QListWidget(activity)
         self._activity_list.setObjectName("activity")
         self._activity_list.setWordWrap(True)
@@ -876,7 +991,7 @@ class GuardDashboard(QMainWindow):  # type: ignore[misc,valid-type]
         a_layout.addWidget(self._activity_list)
         right.addWidget(activity, 1)
 
-        body.addLayout(right, 1)
+        body.addLayout(right, _INFO_COLUMN_STRETCH)
         self.setCentralWidget(central)
 
     # ------------------------------------------------------------------
@@ -887,9 +1002,14 @@ class GuardDashboard(QMainWindow):  # type: ignore[misc,valid-type]
         bg, border, fg = colors
         label.setStyleSheet(
             f"background:{bg}; border:1px solid {border}; color:{fg}; "
-            "border-radius:6px; padding:8px;"
+            "border-radius:6px; padding:10px;"
         )
         label.setText(f"<b>{head}</b><br>{detail}" if detail else f"<b>{head}</b>")
+
+    def _set_status(self, text: str) -> None:
+        """Show the Open Gate outcome line under the plate input."""
+        self._status_label.setText(text)
+        self._status_label.setVisible(bool(text))
 
     def _add_activity(self, text: str, *, error: bool = False) -> None:
         """Prepend a line to the recent-activity list (capped, newest first)."""
@@ -1031,21 +1151,44 @@ class GuardDashboard(QMainWindow):  # type: ignore[misc,valid-type]
 
     def _draw_overlays(self, pixmap: Any, detections: list) -> None:
         """Draw YOLO26 bounding boxes (and confidence labels) onto ``pixmap``."""
-        if not detections:
+        ratio = max(0.0, min(1.0, float(self._guard_config.ocr_min_y_ratio)))
+        line_y = int(ratio * pixmap.height())
+        if not detections and ratio <= 0:
             return
         painter = QPainter(pixmap)
         try:
-            pen = QPen(QColor(0, 220, 0))
-            pen.setWidth(2)
-            painter.setPen(pen)
+            # OCR zone: tinted area below the trigger line plus a dashed line.
+            if ratio > 0:
+                painter.fillRect(
+                    0, line_y, pixmap.width(), pixmap.height() - line_y,
+                    QColor(0, 160, 255, 40),
+                )
+                zone_pen = QPen(QColor(0, 160, 255))
+                zone_pen.setWidth(2)
+                zone_pen.setStyle(Qt.DashLine)
+                painter.setPen(zone_pen)
+                painter.drawLine(0, line_y, pixmap.width(), line_y)
+                painter.drawText(6, line_y + 16, "Zona OCR")
             for detection in detections:
                 box = getattr(detection, "box", None)
                 if box is None:
                     continue
+                # Green = box centre inside the OCR zone (plate will be read);
+                # orange = still above the line (not read yet).
+                in_zone = ratio <= 0 or (box.y1 + box.y2) / 2 >= line_y
+                pen = QPen(QColor(0, 220, 0) if in_zone else QColor(255, 150, 0))
+                pen.setWidth(2)
+                painter.setPen(pen)
                 painter.drawRect(box.x1, box.y1, box.x2 - box.x1, box.y2 - box.y1)
                 confidence = getattr(detection, "confidence", None)
                 if confidence is not None:
-                    painter.drawText(box.x1, max(0, box.y1 - 4), f"{confidence:.2f}")
+                    track_id = getattr(detection, "track_id", None)
+                    id_label = f"ID {track_id}" if track_id is not None else "ID -"
+                    painter.drawText(
+                        box.x1,
+                        max(0, box.y1 - 4),
+                        f"{id_label}  {confidence:.2f}",
+                    )
         finally:
             painter.end()
 
@@ -1078,7 +1221,7 @@ class GuardDashboard(QMainWindow):  # type: ignore[misc,valid-type]
         )
         dir_text, dir_colour = _direction_style(event.direction)
         _set_badge(self._direction_value, dir_text, dir_colour)
-        self._timestamp_value.setText(f"Time: {_format_timestamp(event.timestamp)}")
+        self._timestamp_value.setText(f"Waktu: {_format_timestamp(event.timestamp)}")
 
         self._update_guest_autofill(event)
 
@@ -1103,27 +1246,31 @@ class GuardDashboard(QMainWindow):  # type: ignore[misc,valid-type]
     def show_error(self, message: str) -> None:
         """Show ``message`` as the current error (replaces any previous one)."""
         self._set_banner(
-            self._error_label, f"ERROR {_now_hms()}", message, _RED_BANNER
+            self._error_label, f"KESALAHAN {_now_hms()}", message, _RED_BANNER
         )
         # Repeated identical errors (e.g. a camera retry loop) update the banner
         # but are not re-added to the activity list.
         if message != self._last_error_message:
             self._last_error_message = message
-            self._add_activity(f"ERROR  {message}", error=True)
+            self._add_activity(f"KESALAHAN  {message}", error=True)
+        # Database faults turn the DB dot red. Their messages name the
+        # database ("... database: <exc>"); "db" also catches raw driver text.
         lowered = message.lower()
-        if "db" in lowered or "lookup" in lowered or "insert" in lowered:
+        if "database" in lowered or "db" in lowered:
             _set_dot(self._db_dot, False)
 
     def clear_error(self) -> None:
         """Clear the current-error message."""
         self._last_error_message = None
-        self._set_banner(self._error_label, "NO ERRORS", "", _GREY_BANNER)
+        self._set_banner(self._error_label, "TIDAK ADA KESALAHAN", "", _GREY_BANNER)
 
     def show_db_insert(self, record: Any) -> None:
         """Show a clear confirmation that a row was inserted into the DB."""
-        kind = getattr(getattr(record, "event_kind", None), "value", None)
-        direction = getattr(getattr(record, "direction", None), "value", None)
-        classification = getattr(getattr(record, "classification", None), "value", None)
+        kind = _label(_EVENT_KIND_LABELS, getattr(record, "event_kind", None))
+        direction = _label(_DIRECTION_LABELS, getattr(record, "direction", None))
+        classification = _label(
+            _CLASSIFICATION_LABELS, getattr(record, "classification", None)
+        )
         parts = [
             f"Log #{getattr(record, 'log_id', None)}",
             getattr(record, "normalized_plate", "") or "-",
@@ -1131,7 +1278,7 @@ class GuardDashboard(QMainWindow):  # type: ignore[misc,valid-type]
         parts.extend(v for v in (classification, direction, kind) if v)
         self._set_banner(
             self._db_label,
-            f"SAVED TO DB {_now_hms()}",
+            f"TERSIMPAN KE DATABASE {_now_hms()}",
             " - ".join(str(p) for p in parts),
             _GREEN_BANNER,
         )
@@ -1144,7 +1291,7 @@ class GuardDashboard(QMainWindow):  # type: ignore[misc,valid-type]
             if key in self._activity_keys:
                 return
             self._activity_keys.append(key)
-        direction = getattr(event.direction, "value", None)
+        direction = _label(_DIRECTION_LABELS, event.direction)
         parts = [plate, _classification_tag(event.classification)]
         if direction:
             parts.append(direction)
@@ -1296,7 +1443,9 @@ class GuardDashboard(QMainWindow):  # type: ignore[misc,valid-type]
             Classification.GUEST if guest_event is not None else None
         )
         # A guard-permitted Exit_Anomaly records an OUTBOUND EXIT row (Req 5.4).
-        is_exit = bool(getattr(guest_event, "is_exit_anomaly", False))
+        is_exit = bool(getattr(guest_event, "is_exit_anomaly", False)) or bool(
+            getattr(guest_event, "is_guest_exit", False)
+        )
 
         result = self._grant_service.record_manual_grant(
             plate_text or None,
@@ -1310,18 +1459,18 @@ class GuardDashboard(QMainWindow):  # type: ignore[misc,valid-type]
 
         if not result.gate_success:
             # Req 12.6: error identifying the failed action; not marked granted.
-            self._status_label.setText(f"ERROR: Open Gate failed. {result.detail}")
-            self.show_error(f"Open Gate failed. {result.detail}")
+            self._set_status(f"KESALAHAN: Gagal membuka gerbang. {result.detail}")
+            self.show_error(f"Gagal membuka gerbang. {result.detail}")
         elif not result.recorded:
-            self._status_label.setText(f"ERROR: {result.detail}")
+            self._set_status(f"KESALAHAN: {result.detail}")
             self.show_error(result.detail)
         else:
             if result.record is not None:
                 self.show_db_insert(result.record)
             granted_plate = result.record.normalized_plate if result.record else ""
-            suffix = f" (plate {granted_plate})" if granted_plate else ""
-            self._status_label.setText(f"Gate opened; manual grant recorded{suffix}.")
-            self._add_activity(f"{granted_plate or '-'}   Granted by guard")
+            suffix = f" (plat {granted_plate})" if granted_plate else ""
+            self._set_status(f"Gerbang dibuka; izin manual tercatat{suffix}.")
+            self._add_activity(f"{granted_plate or '-'}   Diizinkan oleh petugas")
             record = result.record
             if (
                 self._on_guest_entry is not None
@@ -1391,11 +1540,7 @@ class GuardDashboard(QMainWindow):  # type: ignore[misc,valid-type]
 # ---------------------------------------------------------------------------
 def _classification_tag(classification: Optional[Classification]) -> str:
     """Render the Resident/Guest tag for the detection summary (Req 12.2)."""
-    if classification == Classification.RESIDENT:
-        return "Resident"
-    if classification == Classification.GUEST:
-        return "Guest"
-    return "Unknown"
+    return _CLASSIFICATION_LABELS.get(classification, "Tidak Dikenal")
 
 
 def _format_timestamp(timestamp: Optional[datetime]) -> str:
@@ -1409,13 +1554,15 @@ def _review_label(event: DetectionEvent, reason: Optional[str]) -> str:
     """Build a concise one-line label for a manual-review queue entry.
 
     An Exit_Anomaly -- a vehicle leaving with no matching entry ticket -- is
-    prefixed with a distinct ``[EXIT - NO TICKET]`` tag so the guard immediately
+    prefixed with the distinct :data:`EXIT_ANOMALY_TAG` so the guard immediately
     sees it differs from a normal guest entry (dual-camera-exit-correlation
     Req 5.3).
     """
-    plate = event.normalized_plate or event.ocr_text or "(no plate)"
+    plate = event.normalized_plate or event.ocr_text or "(tanpa plat)"
     text = reason if reason is not None else getattr(event, "manual_review_reason", None)
     base = f"{plate} - {text}" if text else str(plate)
     if getattr(event, "is_exit_anomaly", False):
-        return f"[EXIT - NO TICKET] {base}"
+        return f"{EXIT_ANOMALY_TAG} {base}"
+    if getattr(event, "is_guest_exit", False):
+        return f"{GUEST_EXIT_TAG} {base}"
     return base

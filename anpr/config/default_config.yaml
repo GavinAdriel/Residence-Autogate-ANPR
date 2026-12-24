@@ -26,12 +26,14 @@ cameras:
     id: 1
     type: ip
     device_index: 0
-    stream_url: "http://192.168.68.52:4747/video"
+    stream_url: "http://192.168.68.58:4747/video"
     # stream_url: "rtsp://bot_pos3:tes_12345@169.254.50.157:554/cam/realmonitor?channel=3&subtype=1"             # set via ANPR_CAMERAS__INBOUND__STREAM_URL (holds credentials)
   outbound:
     id: 2
     type: webcam
     device_index: 0
+    stream_url: ""
+    # stream_url: "http://192.168.18.160:4747/video"
     # stream_url: "rtsp://bot_pos3:tes_12345@169.254.50.157:554/cam/realmonitor?channel=2&subtype=1"             # set via ANPR_CAMERAS__OUTBOUND__STREAM_URL (holds credentials)
 
 model:
@@ -49,7 +51,7 @@ ocr:
 
 pipeline:
   # Settings shared by every camera.
-  target_fps: 20              # 1..60
+  target_fps: 30              # 1..60
   reconnect_interval_s: 5     # 1..60
   inactivity_timeout_s: 10    # 1..30
   # With two cameras, an outbound read of a plate whose entry was opened within
@@ -102,8 +104,8 @@ network:
 
 ui:
   guard:
-    min_fps: 10
+    min_fps: 30
     max_overlay_latency_ms: 200
     max_update_latency_ms: 500
     max_surfacing_latency_ms: 1000
-    manual_plate_max_len: 12
+    manual_plate_max_len: 9
